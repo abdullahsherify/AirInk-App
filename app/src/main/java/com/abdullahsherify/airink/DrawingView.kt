@@ -52,7 +52,7 @@ class DrawingView(context: Context) : View(context) {
     @Volatile var cursorNx: Float? = null
     @Volatile var cursorNy: Float? = null
     @Volatile var cursorPinching: Boolean = false
-    @Volatile var cursorColor: Int = Color.CYAN
+    @Volatile var cursorColor: Int = UiTheme.goldLight
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE

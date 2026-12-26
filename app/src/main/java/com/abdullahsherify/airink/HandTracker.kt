@@ -38,16 +38,16 @@ class HandTracker(context: Context) {
         private set
 
     init {
+        // CPU delegate only. GPU-first init crashed the whole app on some
+        // phones (native Error, not Exception, escaping the init thread).
+        // Catch Throwable so a tracking failure can never close the app.
         try {
-            landmarker = create(context, Delegate.GPU)
+            landmarker = create(context, Delegate.CPU)
             ready = true
-        } catch (e: Exception) {
-            try {
-                landmarker = create(context, Delegate.CPU)
-                ready = true
-            } catch (e2: Exception) {
-                initError = e2.message ?: e2.javaClass.simpleName
-            }
+        } catch (t: Throwable) {
+            initError = t.message ?: t.javaClass.simpleName
+            landmarker = null
+            ready = false
         }
     }
 
@@ -79,7 +79,7 @@ class HandTracker(context: Context) {
         val timestampMs = System.currentTimeMillis()
         val result = try {
             lm.detectForVideo(BitmapImageBuilder(bitmap).build(), timestampMs)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             return null
         } finally {
             bitmap.recycle()
@@ -114,7 +114,7 @@ class HandTracker(context: Context) {
     private fun imageToUprightBitmap(image: ImageProxy, mirror: Boolean): Bitmap? {
         val raw = try {
             image.toBitmap()
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             return null
         }
         val rotation = image.imageInfo.rotationDegrees
@@ -131,7 +131,7 @@ class HandTracker(context: Context) {
     fun close() {
         try {
             landmarker?.close()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         landmarker = null
     }

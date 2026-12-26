@@ -60,8 +60,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val filterX = OneEuroFilter()
     private val filterY = OneEuroFilter()
 
-    private var material = BrushMaterial.NEON
-    private var brushColor = Color.rgb(34, 211, 238)
+    private var material = BrushMaterial.GOLD
+    private var brushColor = UiTheme.goldLight
     private var brushWidthDp = 14f
     private var eraserMode = false
 
@@ -87,12 +87,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         buildUi()
         registerOrientationSensor()
         Thread {
-            val tracker = HandTracker(applicationContext)
-            handTracker = tracker
-            runOnUiThread {
+            try {
+                val tracker = HandTracker(applicationContext)
+                handTracker = tracker
                 if (!tracker.ready) {
-                    setStatus("تتبع الإيد مش جاهز على الجهاز ده")
+                    setStatus("تتبع الإيد مش جاهز على الجهاز ده، الكاميرا شغالة عادي")
                 }
+            } catch (_: Throwable) {
+                handTracker = null
+                setStatus("تتبع الإيد مش جاهز على الجهاز ده، الكاميرا شغالة عادي")
             }
         }.start()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
@@ -103,7 +106,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
         // Quiet update check on entry; manual button reports either way.
-        Updater.check(this, silentIfCurrent = true)
+        try { Updater.check(this, silentIfCurrent = true) } catch (_: Throwable) { }
     }
 
     override fun onDestroy() {
@@ -119,10 +122,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun dpF(v: Float) = v * resources.displayMetrics.density
 
-    private fun pillBackground(color: Int, radiusDp: Int = 22) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(radiusDp).toFloat()
-    }
+    private fun pillBackground(color: Int, radiusDp: Int = UiTheme.radiusPill) =
+        UiTheme.rounded(color, radiusDp, resources.displayMetrics.density, UiTheme.border)
 
     private fun buildUi() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -173,17 +174,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             setPadding(dp(14), dp(12), dp(14), dp(8))
         }
         val title = TextView(this).apply {
-            text = "AirInk رسم الهوا"
-            textSize = 19f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            text = "رسم الهوا"
+            textSize = 21f
+            setTextColor(UiTheme.cream)
+            typeface = UiTheme.arabicBold(this@MainActivity)
             setShadowLayer(10f, 0f, 2f, Color.BLACK)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         topBar.addView(title)
-        topBar.addView(topIconButton("⚡ الفلاش مطفي") { toggleFlash() }.also { flashButton = it })
-        topBar.addView(topIconButton("🔄 الكاميرا") { switchCamera() })
-        topBar.addView(topIconButton("⬆ تحديث") { Updater.check(this, silentIfCurrent = false) })
+        topBar.addView(topIconButton("فلاش مطفي") { toggleFlash() }.also { flashButton = it })
+        topBar.addView(topIconButton("الكاميرا") { switchCamera() })
+        topBar.addView(topIconButton("تحديث") { try { Updater.check(this, silentIfCurrent = false) } catch (_: Throwable) { toast("مش قادر أتحقق من التحديثات دلوقتي") } })
         root.addView(
             topBar,
             FrameLayout.LayoutParams(
@@ -195,11 +196,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         statusPill = TextView(this).apply {
             text = "ارفع إيدك قدام الكاميرا وقرّب صباعك من الإبهام عشان ترسم"
-            textSize = 14.5f
-            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTextColor(UiTheme.cream)
+            typeface = UiTheme.arabicMedium(this@MainActivity)
             gravity = Gravity.CENTER
-            background = pillBackground(Color.argb(165, 8, 12, 28))
-            setPadding(dp(16), dp(9), dp(16), dp(9))
+            background = pillBackground(UiTheme.surfaceTranslucent)
+            setPadding(dp(18), dp(11), dp(18), dp(11))
         }
         root.addView(
             statusPill,
@@ -207,7 +209,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply { topMargin = dp(66); leftMargin = dp(18); rightMargin = dp(18) }
+            ).apply { topMargin = dp(76); leftMargin = dp(18); rightMargin = dp(18) }
         )
 
         root.addView(
@@ -228,11 +230,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun topIconButton(label: String, onClick: () -> Unit): Button {
         return Button(this).apply {
             text = label
-            textSize = 13.5f
-            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTextColor(UiTheme.cream)
+            typeface = UiTheme.arabicMedium(this@MainActivity)
             isAllCaps = false
-            background = pillBackground(Color.argb(165, 8, 12, 28))
-            setPadding(dp(13), dp(7), dp(13), dp(7))
+            stateListAnimator = null
+            background = pillBackground(UiTheme.surfaceTranslucent)
+            minHeight = dp(48)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             minWidth = 0
             minimumWidth = 0
             layoutParams = LinearLayout.LayoutParams(
@@ -247,11 +252,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.argb(120, 5, 7, 15), Color.argb(225, 5, 7, 15))
-            )
-            setPadding(dp(14), dp(12), dp(14), dp(16))
+            background = GradientDrawable().apply {
+                setColor(UiTheme.surfaceTranslucent)
+                cornerRadii = floatArrayOf(
+                    dp(UiTheme.radiusLg).toFloat(), dp(UiTheme.radiusLg).toFloat(),
+                    dp(UiTheme.radiusLg).toFloat(), dp(UiTheme.radiusLg).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(1), UiTheme.border)
+            }
+            setPadding(dp(16), dp(14), dp(16), dp(18))
         }
 
         // Materials row
@@ -269,6 +279,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             materialButtons.add(m to b)
             materialsRow.addView(b)
         }
+        panel.addView(sectionLabel("الخامة"))
         panel.addView(scrollRow(materialsRow))
 
         // Colors + size row
@@ -279,13 +290,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             setPadding(0, dp(10), 0, 0)
         }
         val palette = listOf(
-            Color.rgb(34, 211, 238), Color.rgb(167, 139, 250), Color.rgb(244, 114, 182),
-            Color.rgb(250, 204, 21), Color.rgb(74, 222, 128), Color.rgb(248, 113, 113),
-            Color.WHITE, Color.rgb(30, 41, 59)
+            UiTheme.goldLight, UiTheme.gold, UiTheme.cream, UiTheme.rose,
+            Color.rgb(198, 110, 74), Color.rgb(154, 168, 124),
+            Color.rgb(222, 196, 154), Color.rgb(46, 40, 32)
         )
         for (c in palette) {
             val dot = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
                     marginEnd = dp(9)
                 }
                 setOnClickListener {
@@ -300,14 +311,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             colorsRow.addView(dot)
         }
         val sizeLabel = TextView(this).apply {
-            text = "سمك الخط"
-            textSize = 13f
-            setTextColor(Color.rgb(203, 213, 225))
+            text = "السمك"
+            textSize = 14f
+            setTextColor(UiTheme.muted)
+            typeface = UiTheme.arabicMedium(this@MainActivity)
         }
         colorsRow.addView(sizeLabel)
         val seek = SeekBar(this).apply {
             max = 30
             progress = 12
+            progressTintList = android.content.res.ColorStateList.valueOf(UiTheme.gold)
+            thumbTintList = android.content.res.ColorStateList.valueOf(UiTheme.goldLight)
             layoutParams = LinearLayout.LayoutParams(dp(110), LinearLayout.LayoutParams.WRAP_CONTENT)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
@@ -318,6 +332,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             })
         }
         colorsRow.addView(seek)
+        panel.addView(sectionLabel("اللون وسمك الخط"))
         panel.addView(scrollRow(colorsRow))
 
         // Actions row
@@ -326,7 +341,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(0, dp(10), 0, 0)
         }
-        actionsRow.addView(chipButton("↩ تراجع") {
+        actionsRow.addView(chipButton("تراجع") {
             if (!drawingView.undo()) toast("مفيش رسمة أتراجع عنها")
         })
         eraserButton = chipButton("ممحاة") {
@@ -339,11 +354,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             drawingView.clearAll()
             toast("اتمسح كل الرسم")
         })
-        actionsRow.addView(chipButton("💾 حفظ صورة") { savePhoto(share = false) })
+        actionsRow.addView(chipButton("حفظ صورة") { savePhoto(share = false) })
         actionsRow.addView(chipButton("مشاركة") { savePhoto(share = true) })
         panel.addView(scrollRow(actionsRow))
 
         return panel
+    }
+
+    private fun sectionLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(UiTheme.muted)
+        typeface = UiTheme.arabicMedium(this@MainActivity)
+        setPadding(dp(4), dp(8), dp(4), dp(8))
     }
 
     private fun scrollRow(row: LinearLayout): HorizontalScrollView {
@@ -357,11 +380,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun chipButton(label: String, onClick: () -> Unit): Button {
         return Button(this).apply {
             text = label
-            textSize = 14.5f
-            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTextColor(UiTheme.cream)
+            typeface = UiTheme.arabicMedium(this@MainActivity)
             isAllCaps = false
-            background = pillBackground(Color.argb(150, 30, 41, 72))
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            stateListAnimator = null
+            background = pillBackground(UiTheme.surfaceRaised)
+            minHeight = dp(48)
+            setPadding(dp(18), dp(10), dp(18), dp(10))
             minWidth = 0
             minimumWidth = 0
             layoutParams = LinearLayout.LayoutParams(
@@ -376,9 +402,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         for ((m, b) in materialButtons) {
             val selected = m == material && !eraserMode
             b.background = pillBackground(
-                if (selected) Color.rgb(8, 145, 178) else Color.argb(150, 30, 41, 72)
+                if (selected) UiTheme.gold else UiTheme.surfaceRaised
             )
-            b.setTextColor(Color.WHITE)
+            b.setTextColor(if (selected) UiTheme.onGold else UiTheme.cream)
+            b.typeface = if (selected) UiTheme.arabicBold(this)
+                else UiTheme.arabicMedium(this)
         }
     }
 
@@ -390,7 +418,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 setColor(c)
                 setStroke(
                     if (selected) dp(3) else dp(1),
-                    if (selected) Color.WHITE else Color.argb(140, 255, 255, 255)
+                    if (selected) UiTheme.goldLight else UiTheme.border
                 )
             }
         }
@@ -398,8 +426,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun refreshEraser() {
         eraserButton?.background = pillBackground(
-            if (eraserMode) Color.rgb(190, 40, 60) else Color.argb(150, 30, 41, 72)
+            if (eraserMode) UiTheme.rose else UiTheme.surfaceRaised
         )
+        eraserButton?.setTextColor(if (eraserMode) UiTheme.onGold else UiTheme.cream)
         refreshMaterialSelection()
     }
 
@@ -418,7 +447,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
-            val provider = future.get()
+            val provider = try {
+                future.get()
+            } catch (_: Throwable) {
+                setStatus("الكاميرا مش راضية تفتح على الجهاز ده")
+                return@addListener
+            }
             val preview = Preview.Builder().build().also {
                 it.surfaceProvider = previewView.surfaceProvider
             }
@@ -434,7 +468,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         val frame = tracker.analyze(image, mirror)
                         if (frame != null) onHandFrame(frame) else onHandLost()
                     }
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 } finally {
                     image.close()
                 }
@@ -444,7 +478,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 provider.unbindAll()
                 camera = provider.bindToLifecycle(this, selector, preview, analysis)
                 applyFlash()
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 setStatus("الكاميرا مش راضية تفتح على الجهاز ده")
             }
         }, ContextCompat.getMainExecutor(this))
@@ -482,7 +516,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             lp.screenBrightness = if (flashOn) 1.0f
             else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             window.attributes = lp
-            camera?.cameraControl?.enableTorch(false)
+            try { camera?.cameraControl?.enableTorch(false) } catch (_: Throwable) { }
         } else {
             screenFlashOverlay.visibility = View.GONE
             val lp = window.attributes
@@ -490,7 +524,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             window.attributes = lp
             val cam = camera
             if (cam != null && cam.cameraInfo.hasFlashUnit()) {
-                cam.cameraControl.enableTorch(flashOn)
+                try { cam.cameraControl.enableTorch(flashOn) } catch (_: Throwable) { }
             } else if (flashOn && cam != null) {
                 toast("الجهاز ده مفيهوش فلاش خلفي")
                 flashOn = false
@@ -503,25 +537,28 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!::flashButton.isInitialized) return
         val front = lensFacing == CameraSelector.LENS_FACING_FRONT
         flashButton.text = when {
-            front && flashOn -> "💡 إضاءة الشاشة شغالة"
-            front -> "💡 إضاءة الشاشة مطفية"
-            flashOn -> "⚡ الفلاش شغال"
-            else -> "⚡ الفلاش مطفي"
+            front && flashOn -> "إضاءة شغالة"
+            front -> "إضاءة مطفية"
+            flashOn -> "فلاش شغال"
+            else -> "فلاش مطفي"
         }
         flashButton.background = pillBackground(
-            if (flashOn) Color.rgb(180, 120, 10) else Color.argb(165, 8, 12, 28)
+            if (flashOn) UiTheme.gold else UiTheme.surfaceTranslucent
         )
+        flashButton.setTextColor(if (flashOn) UiTheme.onGold else UiTheme.cream)
     }
 
     // -------------------------------------------------------------- Sensor
 
     private fun registerOrientationSensor() {
+      try {
         val sm = getSystemService(SENSOR_SERVICE) as SensorManager
         val sensor = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
         if (sensor != null) {
             sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
         }
+      } catch (_: Throwable) { }
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
@@ -567,7 +604,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             if (!eraserMode) {
                 drawingView.beginStroke(material, brushColor, dpF(brushWidthDp))
             }
-            setStatus(if (eraserMode) "بيمسح..." else "بيرسم في الهوا ✍")
+            setStatus(if (eraserMode) "بيمسح" else "بيرسم في الهوا")
         } else if (pinching && frame.pinchRatio > 0.58f) {
             endPinch()
             setStatus("قرّب صباعك من الإبهام عشان تكمل رسم")
@@ -664,7 +701,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     }
                     runOnUiThread { toast("اتحفظت الصورة في المعرض AirInk") }
                 }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 runOnUiThread { toast("معرفتش أحفظ الصورة دلوقتي") }
             }
         }.start()

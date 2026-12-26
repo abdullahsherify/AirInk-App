@@ -48,7 +48,7 @@ object Updater {
                         toast(activity, "انت على أحدث نسخة ${BuildConfig.VERSION_NAME}")
                     }
                 }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 activity.runOnUiThread {
                     busy.set(false)
                     if (!silentIfCurrent) toast(activity, "مش قادر أتحقق من التحديثات دلوقتي")
@@ -157,7 +157,7 @@ object Updater {
                     }
                 }
                 ok = target.length() > 0
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 ok = false
             }
             activity.runOnUiThread {
