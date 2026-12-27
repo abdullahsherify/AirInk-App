@@ -20,8 +20,8 @@ android {
         applicationId = "com.abdullahsherify.airink"
         minSdk = 26
         targetSdk = 34
-        versionCode = 103
-        versionName = "1.0.3"
+        versionCode = 104
+        versionName = "1.0.4"
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a") }
     }
 
@@ -38,8 +38,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // R8 obfuscation renamed the caller class (tc), breaking
+            // MediaPipe Graph static init stack-walking:
+            // "IllegalStateException: no caller found on the stack for: tc".
+            // Keep names unobfuscated; do not re-enable without
+            // -keepnames for app + MediaPipe caller classes.
+            isMinifyEnabled = false
+            isShrinkResources = false
             vcsInfo.include = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (signingPropsFile.exists()) {

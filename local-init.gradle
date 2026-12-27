@@ -1,0 +1,10 @@
+beforeSettings { settings -> settings.pluginManagement.repositories { maven { url = uri("/home/hatch/workspace/local-maven") } } }
+settingsEvaluated { settings -> settings.dependencyResolutionManagement.repositories { maven { url = uri("/home/hatch/workspace/local-maven") } } }
+def forceKotlin = ['kotlin-gradle-plugin','kotlin-compiler-runner','kotlin-build-statistics','kotlin-gradle-plugin-idea-proto','kotlin-klib-commonizer-api','kotlin-util-klib-metadata','abi-tools-api','kotlin-gradle-plugin-model','fus-statistics-gradle-plugin','kotlin-gradle-plugin-api','kotlin-tooling-core','kotlin-native-utils','kotlin-build-tools-api','kotlin-util-klib','kotlin-util-io','kotlin-daemon-client','kotlin-daemon-embeddable','kotlin-compiler-embeddable','kotlin-gradle-plugin-idea','kotlin-gradle-plugin-annotations','kotlin-build-tools-impl','kotlin-build-tools-compat','kotlin-build-tools-cri-impl','kotlin-gradle-plugins-bom','kotlin-allopen','kotlin-assignment','kotlin-compose-compiler-plugin-embeddable','compose-compiler-gradle-plugin']
+allprojects {
+  buildscript.configurations.configureEach {
+    resolutionStrategy.eachDependency { d ->
+      if (d.requested.group == 'org.jetbrains.kotlin' && forceKotlin.contains(d.requested.name)) d.useVersion('2.4.21')
+    }
+  }
+}
