@@ -91,11 +91,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 val tracker = HandTracker(applicationContext)
                 handTracker = tracker
                 if (!tracker.ready) {
-                    setStatus("تتبع الإيد مش جاهز على الجهاز ده، الكاميرا شغالة عادي")
+                    setStatus("تتبع الإيد مش جاهز: ${tracker.initError ?: "سبب غير معروف"}")
                 }
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
                 handTracker = null
-                setStatus("تتبع الإيد مش جاهز على الجهاز ده، الكاميرا شغالة عادي")
+                setStatus("تتبع الإيد مش جاهز: ${e.javaClass.simpleName}: ${e.message ?: ""}")
             }
         }.start()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==

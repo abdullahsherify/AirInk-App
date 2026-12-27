@@ -9,6 +9,9 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.hypot
 
 data class HandFrame(
@@ -32,33 +35,72 @@ data class HandFrame(
 class HandTracker(context: Context) {
 
     private var landmarker: HandLandmarker? = null
+    private var modelBuffer: ByteBuffer? = null
+    private var runningMode: RunningMode = RunningMode.VIDEO
     @Volatile var ready = false
         private set
     @Volatile var initError: String? = null
         private set
 
     init {
-        // CPU delegate only. GPU-first init crashed the whole app on some
-        // phones (native Error, not Exception, escaping the init thread).
-        // Catch Throwable so a tracking failure can never close the app.
-        try {
-            landmarker = create(context, Delegate.CPU)
-            ready = true
-        } catch (t: Throwable) {
-            initError = t.message ?: t.javaClass.simpleName
-            landmarker = null
-            ready = false
+        // CPU delegate only (GPU-first crashed the app on some phones).
+        // Sequential fallbacks that actually differ:
+        //  1) modelAssetPath (needs the .task asset stored uncompressed for mmap)
+        //  2) modelAssetBuffer: direct ByteBuffer read from assets (works even
+        //     if the asset were compressed; buffer kept alive for process life)
+        //  3) modelAssetBuffer in IMAGE mode (detect() instead of detectForVideo)
+        // Catch Throwable everywhere so tracking failure never closes the app.
+        val errors = mutableListOf<String>()
+        val attempts: List<Pair<String, () -> HandLandmarker>> = listOf(
+            "path-video" to { create(context, useBuffer = false, RunningMode.VIDEO) },
+            "buffer-video" to { create(context, useBuffer = true, RunningMode.VIDEO) },
+            "buffer-image" to { create(context, useBuffer = true, RunningMode.IMAGE) }
+        )
+        for ((name, attempt) in attempts) {
+            try {
+                landmarker = attempt()
+                runningMode = if (name.endsWith("image")) RunningMode.IMAGE else RunningMode.VIDEO
+                ready = true
+                initError = null
+                log(context, "OK $name")
+                break
+            } catch (t: Throwable) {
+                val msg = "$name: ${t.javaClass.simpleName}: ${t.message ?: ""}".trim()
+                errors += msg
+                log(context, "FAIL $msg")
+                landmarker = null
+                ready = false
+            }
+        }
+        if (!ready) {
+            initError = errors.joinToString(" | ").take(300)
+            log(context, "ALL FAILED $initError")
         }
     }
 
-    private fun create(context: Context, delegate: Delegate): HandLandmarker {
-        val base = BaseOptions.builder()
-            .setModelAssetPath("hand_landmarker.task")
-            .setDelegate(delegate)
-            .build()
+    private fun log(context: Context, line: String) {
+        try {
+            val dir = context.getExternalFilesDir(null) ?: context.filesDir
+            File(dir, "airink-handtracker.log")
+                .appendText("${System.currentTimeMillis()} $line\n")
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun create(context: Context, useBuffer: Boolean, mode: RunningMode): HandLandmarker {
+        val baseBuilder = BaseOptions.builder().setDelegate(Delegate.CPU)
+        if (useBuffer) {
+            val bytes = context.assets.open("hand_landmarker.task").use { it.readBytes() }
+            val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+            buffer.put(bytes).rewind()
+            modelBuffer = buffer
+            baseBuilder.setModelAssetBuffer(buffer)
+        } else {
+            baseBuilder.setModelAssetPath("hand_landmarker.task")
+        }
         val options = HandLandmarker.HandLandmarkerOptions.builder()
-            .setBaseOptions(base)
-            .setRunningMode(RunningMode.VIDEO)
+            .setBaseOptions(baseBuilder.build())
+            .setRunningMode(mode)
             .setNumHands(1)
             .setMinHandDetectionConfidence(0.55f)
             .setMinHandPresenceConfidence(0.55f)
@@ -78,7 +120,9 @@ class HandTracker(context: Context) {
         val imgH = bitmap.height
         val timestampMs = System.currentTimeMillis()
         val result = try {
-            lm.detectForVideo(BitmapImageBuilder(bitmap).build(), timestampMs)
+            val mpImage = BitmapImageBuilder(bitmap).build()
+            if (runningMode == RunningMode.IMAGE) lm.detect(mpImage)
+            else lm.detectForVideo(mpImage, timestampMs)
         } catch (t: Throwable) {
             return null
         } finally {

@@ -20,8 +20,8 @@ android {
         applicationId = "com.abdullahsherify.airink"
         minSdk = 26
         targetSdk = 34
-        versionCode = 101
-        versionName = "1.0.1"
+        versionCode = 102
+        versionName = "1.0.2"
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a") }
     }
 
@@ -63,6 +63,11 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+
+    // MediaPipe loads the .task bundle via mmap; AAPT compression breaks it.
+    androidResources {
+        noCompress += listOf("task", "tflite")
     }
 
     packaging {
