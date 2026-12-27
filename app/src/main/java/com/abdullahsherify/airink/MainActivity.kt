@@ -36,6 +36,9 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -67,6 +70,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var eraserMode = false
 
     @Volatile private var previewAspect = 9f / 16f
+    @Volatile private var usePreviewAspect = true
     @Volatile private var lastInvalidateMs = 0L
     @Volatile private var pinching = false
     @Volatile private var lastHandMs = 0L
@@ -119,7 +123,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             sm.unregisterListener(this)
         } catch (_: Throwable) { }
         // Stop analyzer before closing the native landmarker under it.
-        try { analysisExecutor.shutdownNow() } catch (_: Throwable) { }
+        try { analysisExecutor.shutdown() } catch (_: Throwable) { }
         try { handTracker?.close() } catch (_: Throwable) { }
         super.onDestroy()
     }
@@ -467,26 +471,56 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
-            val provider = try {
-                future.get()
-            } catch (_: Throwable) {
-                setStatus("الكاميرا مش راضية تفتح على الجهاز ده")
-                return@addListener
-            }
-            // Preview and analysis MUST share aspect ratio (16:9): the
-            // fingertip landmark lives in analysis-frame coords, the eye
-            // sees the preview stream. Different aspects = different sensor
-            // crop = marker off the finger, worse toward the edges.
-            val preview = Preview.Builder()
-                .setTargetAspectRatio(AspectRatio.RATIO_16_9)
-                .build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
+            try {
+                val provider = try {
+                    future.get()
+                } catch (_: Throwable) {
+                    setStatus("الكاميرا مش راضية تفتح على الجهاز ده")
+                    return@addListener
                 }
-            val analysis = ImageAnalysis.Builder()
-                .setTargetAspectRatio(AspectRatio.RATIO_16_9)
-                .setTargetResolution(Size(640, 360))
+                // 16:9 preview+analysis keeps fingertip mapping exact, but
+                // some phones reject that combination: fall back to the
+                // default configuration that opened fine before.
+                if (!bindCamera(provider, use169 = true)) {
+                    if (!bindCamera(provider, use169 = false)) {
+                        setStatus("الكاميرا مش راضية تفتح على الجهاز ده")
+                    }
+                }
+            } catch (_: Throwable) {
+                try { setStatus("الكاميرا مش راضية تفتح على الجهاز ده") } catch (_: Throwable) { }
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun bindCamera(provider: ProcessCameraProvider, use169: Boolean): Boolean {
+        return try {
+            val previewBuilder = Preview.Builder()
+            val analysisBuilder = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
+            if (use169) {
+                val selector169 = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(
+                        AspectRatioStrategy(
+                            AspectRatio.RATIO_16_9,
+                            AspectRatioStrategy.FALLBACK_RULE_AUTO
+                        )
+                    )
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(640, 360),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                        )
+                    )
+                    .build()
+                previewBuilder.setResolutionSelector(selector169)
+                analysisBuilder.setResolutionSelector(selector169)
+            } else {
+                analysisBuilder.setTargetResolution(Size(640, 480))
+            }
+            val preview = previewBuilder.build().also {
+                it.surfaceProvider = previewView.surfaceProvider
+            }
+            val analysis = analysisBuilder.build()
             analysis.setAnalyzer(analysisExecutor) { image ->
                 try {
                     val tracker = handTracker
@@ -501,24 +535,23 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
             }
             val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            provider.unbindAll()
+            camera = provider.bindToLifecycle(this, selector, preview, analysis)
+            usePreviewAspect = use169
             try {
-                provider.unbindAll()
-                camera = provider.bindToLifecycle(this, selector, preview, analysis)
-                // Actual displayed preview aspect (upright) for crop mapping.
-                try {
-                    val ri = preview.resolutionInfo
-                    if (ri != null) {
-                        val r = ri.resolution
-                        previewAspect = if (ri.rotationDegrees % 180 == 0)
-                            r.width.toFloat() / r.height.toFloat()
-                        else r.height.toFloat() / r.width.toFloat()
-                    }
-                } catch (_: Throwable) { }
-                applyFlash()
-            } catch (t: Throwable) {
-                setStatus("الكاميرا مش راضية تفتح على الجهاز ده")
-            }
-        }, ContextCompat.getMainExecutor(this))
+                val ri = preview.resolutionInfo
+                if (ri != null) {
+                    val r = ri.resolution
+                    previewAspect = if (ri.rotationDegrees % 180 == 0)
+                        r.width.toFloat() / r.height.toFloat()
+                    else r.height.toFloat() / r.width.toFloat()
+                }
+            } catch (_: Throwable) { }
+            try { applyFlash() } catch (_: Throwable) { }
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun switchCamera() {
@@ -628,7 +661,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         // preview). PreviewView FILL_CENTER scales the preview stream to
         // fill the view and center-crops the overflow, so map through the
         // PREVIEW aspect, not the analysis aspect.
-        val imgAspect = previewAspect
+        val imgAspect = if (usePreviewAspect) previewAspect else frame.imageWidth.toFloat() / frame.imageHeight.toFloat()
         val viewAspect = viewW / viewH
         var nx = frame.tipX
         var ny = frame.tipY

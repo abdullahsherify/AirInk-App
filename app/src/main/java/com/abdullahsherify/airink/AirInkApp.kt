@@ -8,6 +8,10 @@ import java.io.StringWriter
 class AirInkApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        try { installCrashHandler() } catch (_: Throwable) { }
+    }
+
+    private fun installCrashHandler() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
