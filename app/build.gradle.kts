@@ -20,8 +20,8 @@ android {
         applicationId = "com.abdullahsherify.airink"
         minSdk = 26
         targetSdk = 34
-        versionCode = 102
-        versionName = "1.0.2"
+        versionCode = 103
+        versionName = "1.0.3"
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a") }
     }
 
@@ -71,6 +71,11 @@ android {
     }
 
     packaging {
+        // Extract .so to filesystem: loading MediaPipe JNI straight from the
+        // APK failed in Graph's static initializer on the target phone.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES",

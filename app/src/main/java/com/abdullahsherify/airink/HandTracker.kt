@@ -51,6 +51,17 @@ class HandTracker(context: Context) {
         //  3) modelAssetBuffer in IMAGE mode (detect() instead of detectForVideo)
         // Catch Throwable everywhere so tracking failure never closes the app.
         val errors = mutableListOf<String>()
+        // Load the JNI lib explicitly first so a native load failure surfaces
+        // with its real cause instead of hiding inside Graph's static init.
+        // Do not abort the fallbacks if it fails; record it in the chain.
+        try {
+            System.loadLibrary("mediapipe_tasks_vision_jni")
+            log(context, "LOADLIB OK mediapipe_tasks_vision_jni")
+        } catch (t: Throwable) {
+            val msg = "loadlib: ${causeChain(t)}"
+            errors += msg
+            log(context, "LOADLIB FAIL $msg")
+        }
         val attempts: List<Pair<String, () -> HandLandmarker>> = listOf(
             "path-video" to { create(context, useBuffer = false, RunningMode.VIDEO) },
             "buffer-video" to { create(context, useBuffer = true, RunningMode.VIDEO) },
@@ -65,7 +76,7 @@ class HandTracker(context: Context) {
                 log(context, "OK $name")
                 break
             } catch (t: Throwable) {
-                val msg = "$name: ${t.javaClass.simpleName}: ${t.message ?: ""}".trim()
+                val msg = "$name: ${causeChain(t)}"
                 errors += msg
                 log(context, "FAIL $msg")
                 landmarker = null
@@ -73,9 +84,22 @@ class HandTracker(context: Context) {
             }
         }
         if (!ready) {
-            initError = errors.joinToString(" | ").take(300)
+            initError = errors.joinToString(" | ").take(700)
             log(context, "ALL FAILED $initError")
         }
+    }
+
+    /** Full recursive cause chain: Class: message <- cause Class: message ... */
+    private fun causeChain(t: Throwable): String {
+        val parts = mutableListOf<String>()
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < 6) {
+            parts += "${cur.javaClass.simpleName}: ${cur.message ?: ""}".trim()
+            cur = cur.cause
+            depth++
+        }
+        return parts.joinToString(" <- ")
     }
 
     private fun log(context: Context, line: String) {
