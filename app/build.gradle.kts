@@ -20,8 +20,8 @@ android {
         applicationId = "com.abdullahsherify.airink"
         minSdk = 26
         targetSdk = 34
-        versionCode = 104
-        versionName = "1.0.4"
+        versionCode = 105
+        versionName = "1.0.5"
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a") }
     }
 

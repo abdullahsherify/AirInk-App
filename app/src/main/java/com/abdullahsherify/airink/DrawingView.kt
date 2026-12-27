@@ -42,6 +42,11 @@ class Stroke(
  */
 class DrawingView(context: Context) : View(context) {
 
+    // Mutated on the CameraX analyzer thread, read on UI/save threads:
+    // every access goes through this lock and drawing uses snapshots.
+    // Unsynchronized iteration here was the drawing crash
+    // (ConcurrentModificationException in onDraw while points were added).
+    private val lock = Any()
     val strokes = mutableListOf<Stroke>()
     var currentStroke: Stroke? = null
 
@@ -69,12 +74,16 @@ class DrawingView(context: Context) : View(context) {
     }
 
     fun beginStroke(material: BrushMaterial, color: Int, widthPx: Float) {
-        val s = Stroke(material, color, widthPx)
-        strokes.add(s)
-        currentStroke = s
+        synchronized(lock) {
+            val s = Stroke(material, color, widthPx)
+            strokes.add(s)
+            if (strokes.size > MAX_STROKES) strokes.removeAt(0)
+            currentStroke = s
+        }
     }
 
     fun addPoint(nx: Float, ny: Float, widthScale: Float) {
+        synchronized(lock) {
         val s = currentStroke ?: return
         val camDir = AirProjection.screenToCameraDir(nx, ny)
         val worldDir = orientation.rotate(camDir)
@@ -86,35 +95,56 @@ class DrawingView(context: Context) : View(context) {
             )
             if (d < 0.0016f) return // drop near-duplicate samples
         }
+        if (s.points.size >= MAX_POINTS) {
+            // Decimate in place so a long stroke never grows unbounded.
+            var i = 1
+            while (i < s.points.size - 1) { s.points.removeAt(i); i++ }
+        }
         s.points.add(StrokePoint(worldDir, widthScale, System.currentTimeMillis()))
+        }
         postInvalidateOnAnimation()
     }
 
     fun endStroke() {
-        val s = currentStroke
-        if (s != null && s.points.size < 2) strokes.remove(s)
-        currentStroke = null
+        synchronized(lock) {
+            val s = currentStroke
+            if (s != null && s.points.size < 2) strokes.remove(s)
+            currentStroke = null
+        }
         postInvalidateOnAnimation()
     }
 
     fun undo(): Boolean {
-        if (strokes.isEmpty()) return false
-        strokes.removeAt(strokes.lastIndex)
+        synchronized(lock) {
+            if (strokes.isEmpty()) return false
+            strokes.removeAt(strokes.lastIndex)
+        }
         postInvalidateOnAnimation()
         return true
     }
 
     fun clearAll() {
-        strokes.clear()
-        currentStroke = null
+        synchronized(lock) {
+            strokes.clear()
+            currentStroke = null
+        }
         postInvalidateOnAnimation()
+    }
+
+    /** Immutable copy for drawing: stroke metadata + copied point list. */
+    private fun snapshot(): List<Stroke> = synchronized(lock) {
+        strokes.map { s ->
+            Stroke(s.material, s.color, s.baseWidthPx).also {
+                it.points.addAll(s.points)
+            }
+        }
     }
 
     /** Eraser: remove the stroke nearest to a normalized screen point. */
     fun eraseNear(nx: Float, ny: Float): Boolean {
         var best: Stroke? = null
         var bestDist = 0.07f
-        for (s in strokes) {
+        for (s in snapshot()) {
             for (p in project(s)) {
                 val d = hypot(p.first - nx, p.second - ny)
                 if (d < bestDist) {
@@ -124,7 +154,16 @@ class DrawingView(context: Context) : View(context) {
             }
         }
         if (best != null) {
-            strokes.remove(best)
+            // Snapshot strokes are copies; remove the live stroke matching it
+            // by identity of its first point time + material + size.
+            synchronized(lock) {
+                val idx = strokes.indexOfFirst {
+                    it.material == best.material &&
+                        it.points.size == best.points.size &&
+                        it.points.firstOrNull()?.timeMs == best.points.firstOrNull()?.timeMs
+                }
+                if (idx >= 0) strokes.removeAt(idx)
+            }
             postInvalidateOnAnimation()
             return true
         }
@@ -140,17 +179,23 @@ class DrawingView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val now = System.currentTimeMillis()
-        for (s in strokes) drawStroke(canvas, s, width.toFloat(), height.toFloat(), now)
-        drawCursor(canvas)
-        // Keep fire flicker / glow alive.
-        if (strokes.any { it.material == BrushMaterial.FIRE }) postInvalidateDelayed(50)
+        try {
+            val now = System.currentTimeMillis()
+            val snap = snapshot()
+            for (s in snap) drawStroke(canvas, s, width.toFloat(), height.toFloat(), now)
+            drawCursor(canvas)
+            if (snap.any { it.material == BrushMaterial.FIRE }) postInvalidateDelayed(80)
+        } catch (_: Throwable) {
+            // Drawing must never take the app down.
+        }
     }
 
     /** Draw all strokes onto an external canvas (photo composite). */
     fun drawStrokesTo(canvas: Canvas, w: Float, h: Float) {
         val now = System.currentTimeMillis()
-        for (s in strokes) drawStroke(canvas, s, w, h, now)
+        for (s in snapshot()) {
+            try { drawStroke(canvas, s, w, h, now) } catch (_: Throwable) { }
+        }
     }
 
     private fun drawCursor(canvas: Canvas) {
@@ -178,8 +223,14 @@ class DrawingView(context: Context) : View(context) {
     private fun drawStroke(canvas: Canvas, s: Stroke, w: Float, h: Float, now: Long) {
         if (s.points.size < 2) return
         val inv = orientation.conjugate()
-        val pts = ArrayList<FloatArray>(s.points.size)
+        // Cap rendered segments: software-layer shadow blur per segment is
+        // the frame cost, so long strokes render decimated, never unbounded.
+        val step = max(1, s.points.size / MAX_RENDER_POINTS)
+        val pts = ArrayList<FloatArray>(min(s.points.size, MAX_RENDER_POINTS + 2))
+        var pi = 0
         for (p in s.points) {
+            if (pi % step != 0 && pi != s.points.lastIndex) { pi++; continue }
+            pi++
             val screen = AirProjection.cameraDirToScreen(inv.rotate(p.worldDir)) ?: continue
             pts.add(floatArrayOf(screen.first * w, screen.second * h, p.widthScale))
         }
@@ -190,14 +241,14 @@ class DrawingView(context: Context) : View(context) {
         paint.pathEffect = null
         paint.color = Color.BLACK
         paint.alpha = 90
-        paint.setShadowLayer(s.baseWidthPx * 0.9f, 0f, s.baseWidthPx * 0.45f, Color.argb(140, 0, 0, 0))
+        paint.setShadowLayer(min(40f, s.baseWidthPx * 0.9f), 0f, s.baseWidthPx * 0.45f, Color.argb(140, 0, 0, 0))
         strokePath(canvas, pts, s.baseWidthPx * 1.02f, taper = true)
         paint.clearShadowLayer()
 
         when (s.material) {
             BrushMaterial.NEON -> {
                 paint.color = s.color
-                paint.setShadowLayer(s.baseWidthPx * 2.2f, 0f, 0f, s.color)
+                paint.setShadowLayer(min(48f, s.baseWidthPx * 2.2f), 0f, 0f, s.color)
                 paint.alpha = 70
                 strokePath(canvas, pts, s.baseWidthPx * 2.6f, taper = true)
                 paint.alpha = 150
@@ -211,7 +262,7 @@ class DrawingView(context: Context) : View(context) {
             }
             BrushMaterial.FIRE -> {
                 val flicker = 0.85f + 0.15f * sin(now / 90.0).toFloat()
-                paint.setShadowLayer(s.baseWidthPx * 2.4f, 0f, -s.baseWidthPx * 0.3f, Color.rgb(255, 90, 0))
+                paint.setShadowLayer(min(48f, s.baseWidthPx * 2.4f), 0f, -s.baseWidthPx * 0.3f, Color.rgb(255, 90, 0))
                 paint.color = Color.rgb(200, 30, 0)
                 paint.alpha = (150 * flicker).toInt()
                 strokePath(canvas, pts, s.baseWidthPx * 2.2f, taper = true)
@@ -249,7 +300,7 @@ class DrawingView(context: Context) : View(context) {
                     ),
                     null, Shader.TileMode.CLAMP
                 )
-                paint.setShadowLayer(s.baseWidthPx * 1.1f, 0f, 0f, Color.argb(160, 255, 190, 60))
+                paint.setShadowLayer(min(40f, s.baseWidthPx * 1.1f), 0f, 0f, Color.argb(160, 255, 190, 60))
                 paint.alpha = 255
                 strokePath(canvas, pts, s.baseWidthPx, taper = true)
                 paint.clearShadowLayer()
@@ -322,6 +373,9 @@ class DrawingView(context: Context) : View(context) {
     }
 
     companion object {
+        private const val MAX_STROKES = 60
+        private const val MAX_POINTS = 4000
+        private const val MAX_RENDER_POINTS = 700
         fun colorWithAlpha(color: Int, alpha: Int): Int =
             Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
 

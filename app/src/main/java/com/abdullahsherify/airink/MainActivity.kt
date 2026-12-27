@@ -31,6 +31,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -65,6 +66,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var brushWidthDp = 14f
     private var eraserMode = false
 
+    @Volatile private var previewAspect = 9f / 16f
+    @Volatile private var lastInvalidateMs = 0L
     @Volatile private var pinching = false
     @Volatile private var lastHandMs = 0L
     private var statusState = ""
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
+        showLastCrashIfAny()
         registerOrientationSensor()
         Thread {
             try {
@@ -110,11 +114,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        try {
+            val sm = getSystemService(SENSOR_SERVICE) as SensorManager
+            sm.unregisterListener(this)
+        } catch (_: Throwable) { }
+        // Stop analyzer before closing the native landmarker under it.
+        try { analysisExecutor.shutdownNow() } catch (_: Throwable) { }
+        try { handTracker?.close() } catch (_: Throwable) { }
         super.onDestroy()
-        val sm = getSystemService(SENSOR_SERVICE) as SensorManager
-        sm.unregisterListener(this)
-        analysisExecutor.shutdown()
-        handTracker?.close()
     }
 
     // ------------------------------------------------------------------ UI
@@ -438,6 +445,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         runOnUiThread { statusPill.text = text }
     }
 
+    private fun showLastCrashIfAny() {
+        try {
+            val dir = getExternalFilesDir(null) ?: filesDir
+            val f = File(dir, "airink-crash.log")
+            if (f.exists()) {
+                val head = f.readLines().drop(1).firstOrNull { it.isNotBlank() } ?: ""
+                f.renameTo(File(dir, "airink-crash-last.log"))
+                setStatus("آخر قفلة: ${head.take(180)}")
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun toast(msg: String) =
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
@@ -453,11 +473,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 setStatus("الكاميرا مش راضية تفتح على الجهاز ده")
                 return@addListener
             }
-            val preview = Preview.Builder().build().also {
-                it.surfaceProvider = previewView.surfaceProvider
-            }
+            // Preview and analysis MUST share aspect ratio (16:9): the
+            // fingertip landmark lives in analysis-frame coords, the eye
+            // sees the preview stream. Different aspects = different sensor
+            // crop = marker off the finger, worse toward the edges.
+            val preview = Preview.Builder()
+                .setTargetAspectRatio(AspectRatio.RATIO_16_9)
+                .build().also {
+                    it.surfaceProvider = previewView.surfaceProvider
+                }
             val analysis = ImageAnalysis.Builder()
-                .setTargetResolution(Size(640, 480))
+                .setTargetAspectRatio(AspectRatio.RATIO_16_9)
+                .setTargetResolution(Size(640, 360))
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
             analysis.setAnalyzer(analysisExecutor) { image ->
@@ -477,6 +504,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             try {
                 provider.unbindAll()
                 camera = provider.bindToLifecycle(this, selector, preview, analysis)
+                // Actual displayed preview aspect (upright) for crop mapping.
+                try {
+                    val ri = preview.resolutionInfo
+                    if (ri != null) {
+                        val r = ri.resolution
+                        previewAspect = if (ri.rotationDegrees % 180 == 0)
+                            r.width.toFloat() / r.height.toFloat()
+                        else r.height.toFloat() / r.width.toFloat()
+                    }
+                } catch (_: Throwable) { }
                 applyFlash()
             } catch (t: Throwable) {
                 setStatus("الكاميرا مش راضية تفتح على الجهاز ده")
@@ -562,12 +599,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        if (event == null) return
-        val q = FloatArray(4)
-        SensorManager.getQuaternionFromVector(q, event.values)
-        // Android returns (w, x, y, z).
-        drawingView.orientation = Quat(q[1], q[2], q[3], q[0])
-        drawingView.postInvalidateOnAnimation()
+        try {
+            if (event == null || event.values.size < 3) return
+            val q = FloatArray(4)
+            SensorManager.getQuaternionFromVector(q, event.values)
+            drawingView.orientation = Quat(q[1], q[2], q[3], q[0])
+            // Throttle full software-layer redraws to ~30fps.
+            val now = System.currentTimeMillis()
+            if (now - lastInvalidateMs >= 33) {
+                lastInvalidateMs = now
+                drawingView.postInvalidateOnAnimation()
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -579,7 +623,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         // Map analysis-image coords into the FILL_CENTER preview crop.
         val viewW = drawingView.width.toFloat().coerceAtLeast(1f)
         val viewH = drawingView.height.toFloat().coerceAtLeast(1f)
-        val imgAspect = frame.imageWidth.toFloat() / frame.imageHeight.toFloat()
+        // Landmarks are in the upright analysis frame (rotation applied in
+        // HandTracker, front camera mirrored there to match the mirrored
+        // preview). PreviewView FILL_CENTER scales the preview stream to
+        // fill the view and center-crops the overflow, so map through the
+        // PREVIEW aspect, not the analysis aspect.
+        val imgAspect = previewAspect
         val viewAspect = viewW / viewH
         var nx = frame.tipX
         var ny = frame.tipY

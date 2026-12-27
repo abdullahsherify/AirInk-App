@@ -41,6 +41,7 @@ class HandTracker(context: Context) {
         private set
     @Volatile var initError: String? = null
         private set
+    private var lastTimestampMs = 0L
 
     init {
         // CPU delegate only (GPU-first crashed the app on some phones).
@@ -142,7 +143,10 @@ class HandTracker(context: Context) {
         val bitmap = imageToUprightBitmap(image, mirror) ?: return null
         val imgW = bitmap.width
         val imgH = bitmap.height
-        val timestampMs = System.currentTimeMillis()
+        // detectForVideo requires strictly increasing timestamps.
+        var timestampMs = System.currentTimeMillis()
+        if (timestampMs <= lastTimestampMs) timestampMs = lastTimestampMs + 1
+        lastTimestampMs = timestampMs
         val result = try {
             val mpImage = BitmapImageBuilder(bitmap).build()
             if (runningMode == RunningMode.IMAGE) lm.detect(mpImage)
@@ -191,9 +195,14 @@ class HandTracker(context: Context) {
             if (rotation != 0) postRotate(rotation.toFloat())
             if (mirror) postScale(-1f, 1f)
         }
-        val out = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-        if (out !== raw) raw.recycle()
-        return out
+        return try {
+            val out = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+            if (out !== raw) raw.recycle()
+            out
+        } catch (t: Throwable) {
+            try { raw.recycle() } catch (_: Throwable) { }
+            null
+        }
     }
 
     fun close() {
